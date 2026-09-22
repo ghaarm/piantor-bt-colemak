@@ -1,0 +1,8 @@
+description: Send a key normally, or scroll while left Control, Alt and Shift are held
+compatible: "zmk,behavior-meh-scroll"
+include: zero_param.yaml
+properties:
+  bindings:
+    type: phandle-array
+    required: true
+    description: Normal key behavior followed by mouse scroll behavior

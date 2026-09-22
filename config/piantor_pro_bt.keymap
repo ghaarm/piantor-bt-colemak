@@ -68,6 +68,17 @@ layers = <0>; \
   // };
 
   behaviors {
+  // Meh halten, dann P/F drücken: scrollen; sonst normale Buchstaben/Kürzel.
+  meh_p: meh_p {
+    compatible = "zmk,behavior-meh-scroll";
+    #binding-cells = <0>;
+    bindings = <&kp P>, <&msc SCRL_DOWN>;
+  };
+  meh_f: meh_f {
+    compatible = "zmk,behavior-meh-scroll";
+    #binding-cells = <0>;
+    bindings = <&kp F>, <&msc SCRL_UP>;
+  };
 // backspace_gui_to_ctrlu: backspace_gui_to_ctrlu {
   //   compatible = "zmk,behavior-mod-morph";
   //   #binding-cells = <0>;
@@ -170,7 +181,7 @@ layers = <0>; \
 
 
       bindings = <
-        &tp LG(LC(RA(LEFT_SHIFT))) TAB    &kp Q                     &kp W    &kp F             &kp P         &kp B                    &kp J        &kp L         &morph_ue  &kp Z    &kp RIGHT_BRACKET                 &tp LG(LC(RA(LEFT_SHIFT))) NON_US_HASH
+        &tp LG(LC(RA(LEFT_SHIFT))) TAB    &kp Q                     &kp W    &meh_f            &meh_p        &kp B                    &kp J        &kp L         &morph_ue  &kp Z    &kp RIGHT_BRACKET                 &tp LG(LC(RA(LEFT_SHIFT))) NON_US_HASH
         &mt LEFT_SHIFT ESCAPE             &morph_ae                 &kp R    &morph_ss         &kp T         &kp G                    &kp M        &kp N         &kp E      &kp I    &morph_oe                         &kp RIGHT_SHIFT
         &kp LEFT_CONTROL                  &ts LC(LA(LEFT_SHIFT)) Y  &kp X    &kp C             &kp D         &kp V                    &kp K        &kp H         &kp COMMA  &kp DOT  &ts LC(LA(LEFT_SHIFT)) SLASH      &ctrl_rclick LEFT_CONTROL RCLK
         &tp_rep LALT 0    &lt 1 DEL     &tp LWIN ENTER           &tp LWIN SPC &lt 2 BSPC    &kp LALT    
