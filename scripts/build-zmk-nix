@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Intentionally separate from the existing Mac/iCloud build script.
+repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
+if [[ "$repo_root" == *[[:space:]]* ]]; then
+  echo "Bitte das Repository zuerst in einen Pfad ohne Leerzeichen klonen (z.B. ~/piantor-bt-colemak)." >&2
+  exit 2
+fi
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64) host=linux-x86_64 ;;
+  Darwin:arm64|Darwin:aarch64) host=macos-aarch64 ;;
+  *) echo "Diese Nix-Shell ist für x86_64-Linux und Apple Silicon vorbereitet." >&2; exit 2 ;;
+esac
+case "${1:-all}" in
+  setup|left|right|all) target="${1:-all}" ;;
+  *) echo "Aufruf: $0 [setup|left|right|all]" >&2; exit 2 ;;
+esac
+
+base="$repo_root/.zmk-nix/$host"
+zmk="$base/zmk"
+venv="$base/venv"
+sdk_version=0.16.8
+sdk="$base/zephyr-sdk-$sdk_version"
+output_dir="$repo_root/build-local"
+mkdir -p "$base"
+export PIP_DISABLE_PIP_VERSION_CHECK=1
+if [[ -z "${SSL_CERT_FILE:-}" && -n "${NIX_SSL_CERT_FILE:-}" ]]; then
+  export SSL_CERT_FILE="$NIX_SSL_CERT_FILE"
+fi
+# Do not mix Nix development linker flags with the embedded compiler.
+unset CPPFLAGS CFLAGS CXXFLAGS LDFLAGS CMAKE_PREFIX_PATH ZEPHYR_BASE
+
+setup() {
+  if [[ ! -x "$venv/bin/python" ]]; then
+    python3 -m venv "$venv"
+  fi
+  # Older Zephyr is paired with an older west / CMake and compatible pyelftools.
+  "$venv/bin/python" -m pip install 'west==1.2.0' 'cmake==3.28.4' \
+    'pyelftools==0.29' 'setuptools<81'
+  export PATH="$venv/bin:$PATH"
+
+  if [[ ! -e "$zmk" ]]; then
+    git clone --branch v0.3 --single-branch --depth 1 \
+      https://github.com/zmkfirmware/zmk.git "$zmk"
+  fi
+  if [[ "$(git -C "$zmk" describe --tags --exact-match HEAD 2>/dev/null || true)" != v0.3 ]]; then
+    echo "ZMK-Checkout entspricht nicht v0.3: $zmk" >&2; exit 1
+  fi
+  (
+    cd "$zmk"
+    if [[ ! -d .west ]]; then
+      west init -l app/
+    fi
+    west update
+    zephyr="$(west list zephyr -f '{abspath}')"
+    # Use ZMK/Zephyr's build requirements, not their documentation/test extras.
+    requirements=(-r "$zephyr/scripts/requirements-base.txt")
+    if [[ -f "$zmk/app/scripts/requirements.txt" ]]; then
+      requirements+=(-r "$zmk/app/scripts/requirements.txt")
+    fi
+    "$venv/bin/python" -m pip install "${requirements[@]}" \
+      'west==1.2.0' 'cmake==3.28.4' 'pyelftools==0.29' 'setuptools<81'
+  )
+
+  if [[ ! -x "$sdk/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" ]]; then
+    archive="zephyr-sdk-${sdk_version}_${host}_minimal.tar.xz"
+    release="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${sdk_version}"
+    (
+      cd "$base"
+      if [[ ! -f "$sdk/setup.sh" ]]; then
+        curl --fail --location --retry 3 -o "$archive" "$release/$archive"
+        curl --fail --location --retry 3 -o sha256.sum "$release/sha256.sum"
+        awk -v file="$archive" '{name=$2; sub(/^\*/, "", name); if (name==file) print $1 "  " file}' sha256.sum > sdk.sha256
+        test -s sdk.sha256
+        sha256sum --check sdk.sha256
+        tar -xf "$archive"
+        rm -f "$archive"
+      fi
+      cd "$sdk"
+      # Only the ARM target is needed; no CMake registry modification.
+      if [[ "$host" == linux-* ]]; then
+        bash ./setup.sh -t arm-zephyr-eabi -h
+      else
+        bash ./setup.sh -t arm-zephyr-eabi
+      fi
+    )
+  fi
+  "$sdk/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" --version
+  "$venv/bin/python" -m pip freeze > "$base/requirements-installed.txt"
+  touch "$base/.ready"
+}
+
+if [[ "$target" == setup || ! -f "$base/.ready" ]]; then
+  setup
+fi
+[[ "$target" != setup ]] || exit 0
+
+export PATH="$venv/bin:$PATH"
+export ZEPHYR_SDK_INSTALL_DIR="$sdk"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_BASE="$(cd "$zmk" && west list zephyr -f '{abspath}')"
+export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
+
+build_half() {
+  local half="$1" board="piantor_pro_bt_$1"
+  local build_dir="$base/build/$half"
+  mkdir -p "$output_dir"
+  (
+    cd "$zmk/app"
+    west build -p always -s "$zmk/app" -d "$build_dir" -b "$board" -- \
+      -DPython3_EXECUTABLE="$venv/bin/python" \
+      -DSHIELD=nice_view \
+      -DZMK_CONFIG="$repo_root/config" \
+      -DZMK_EXTRA_MODULES="$repo_root" \
+      -DCONFIG_ZMK_STUDIO=n
+  )
+  cp "$build_dir/zephyr/zmk.uf2" "$output_dir/$board.uf2"
+  printf 'Fertig: %s/%s.uf2\n' "$output_dir" "$board"
+}
+if [[ "$target" == left || "$target" == all ]]; then build_half left; fi
+if [[ "$target" == right || "$target" == all ]]; then build_half right; fi

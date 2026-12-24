@@ -2,3 +2,4 @@
 .venv/
 .zmk-workspace/
 build-local/
+.zmk-nix/
